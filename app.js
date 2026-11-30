@@ -1788,6 +1788,11 @@
     const aCol = sanitizeHexColor(siteCfg.accentColor, '#d97706');
     const pMid = shiftHexRgb(pCol, 1.15).hex;
     const schoolLabel = siteCfg.schoolName || DEFAULT_SITE_CONFIG.schoolName;
+    const totalWorkDays = tot.present + tot.duty;
+    const denominator = totalWorkDays + tot.totalLeaveDays + tot.absent;
+    const attRate = denominator > 0 ? Math.round((totalWorkDays / denominator) * 100) : 100;
+    const faceScanIssues = tot.noIn + tot.noOut + tot.late;
+    const pendingLeaveDays = (tot.pendingSickDays || 0) + (tot.pendingPersonalDays || 0);
     $('td-print-area').innerHTML = `
       <div class="font-doc rounded-lg overflow-hidden border mb-3" style="border-color: ${pCol}; background: linear-gradient(90deg, ${pCol} 0%, ${pMid} 100%); color: #ffffff; border-bottom: 4px solid ${aCol};">
         <div class="px-4 py-3 flex items-center justify-between gap-4">
@@ -1807,11 +1812,45 @@
         </div>
       </div>
 
-      <div class="font-doc mb-4 px-4 py-2.5 rounded border border-[#93c5fd] text-[15pt] leading-snug grid grid-cols-2 gap-x-6 gap-y-1" style="background-color: #eff6ff; border-left: 5px solid #1e3a8a;">
-        <div><strong class="text-[#1e3a8a]">ชื่อ-สกุล:</strong> <span class="text-slate-900 font-bold">${esc(record.name)}</span></div>
-        <div><strong class="text-[#1e3a8a]">ตำแหน่ง:</strong> <span class="text-slate-900">${esc(record.position)}</span></div>
-        <div><strong class="text-[#1e3a8a]">กลุ่มบุคลากร:</strong> <span class="text-slate-900">${esc(record.group)}</span></div>
-        <div><strong class="text-[#1e3a8a]">กลุ่มสาระฯ / ฝ่าย:</strong> <span class="text-slate-900">${esc(record.department || '-')}</span></div>
+      <div class="font-doc mb-3 px-4 py-2.5 rounded border border-[#93c5fd] text-[15pt] leading-snug grid grid-cols-2 gap-x-6 gap-y-1" style="background-color: #eff6ff; border-left: 5px solid ${pCol};">
+        <div><strong style="color: ${pCol};">ชื่อ-สกุล:</strong> <span class="text-slate-900 font-bold">${esc(record.name)}</span></div>
+        <div><strong style="color: ${pCol};">ตำแหน่ง:</strong> <span class="text-slate-900">${esc(record.position)}</span></div>
+        <div><strong style="color: ${pCol};">กลุ่มบุคลากร:</strong> <span class="text-slate-900">${esc(record.group)}</span></div>
+        <div><strong style="color: ${pCol};">กลุ่มสาระฯ / ฝ่าย:</strong> <span class="text-slate-900">${esc(record.department || '-')}</span></div>
+      </div>
+
+      <!-- 6 Summary KPI Cards -->
+      <div class="font-doc grid grid-cols-3 gap-2.5 mb-3.5 print-break-inside-avoid">
+        <div class="rounded-lg p-2.5 border border-[#6ee7b7]" style="background-color: #ecfdf5; border-left: 4px solid #059669;">
+          <div class="text-[11.5pt] font-bold text-[#065f46]">มาปฏิบัติงาน &amp; ไปราชการ</div>
+          <div class="text-[18pt] font-bold leading-tight text-[#047857]">${totalWorkDays} <span class="text-[11.5pt] font-normal text-slate-600">วัน</span></div>
+          <div class="text-[10.5pt] text-[#065f46]">มาปกติ ${tot.present} วัน • ไปราชการ ${tot.duty} วัน (${attRate}%)</div>
+        </div>
+        <div class="rounded-lg p-2.5 border border-[#fda4af]" style="background-color: #fff1f2; border-left: 4px solid #e11d48;">
+          <div class="text-[11.5pt] font-bold text-[#be123c]">วันลาสะสม (เฉพาะเดือนที่เปิด)</div>
+          <div class="text-[18pt] font-bold leading-tight text-[#be123c]">${formatNumber(tot.totalLeaveDays)} <span class="text-[11.5pt] font-normal text-slate-600">วัน (${tot.totalLeaveCount} ครั้ง)</span></div>
+          <div class="text-[10.5pt] text-[#475569]">ลากิจ ${formatNumber(tot.personalDays)} • ลาป่วย ${formatNumber(tot.sickDays)} • อื่นๆ ${formatNumber(tot.otherLeaveDays)}</div>
+        </div>
+        <div class="rounded-lg p-2.5 border ${pendingLeaveDays > 0 ? 'border-[#fca5a5]' : 'border-[#cbd5e1]'}" style="background-color: ${pendingLeaveDays > 0 ? '#fef2f2' : '#f8fafc'}; border-left: 4px solid ${pendingLeaveDays > 0 ? '#dc2626' : '#94a3b8'};">
+          <div class="text-[11.5pt] font-bold ${pendingLeaveDays > 0 ? 'text-[#b91c1c]' : 'text-slate-700'}">ค้างใบลา (คป / คก)</div>
+          <div class="text-[18pt] font-bold leading-tight ${pendingLeaveDays > 0 ? 'text-[#dc2626]' : 'text-slate-800'}">${formatNumber(pendingLeaveDays)} <span class="text-[11.5pt] font-normal text-slate-600">วัน</span></div>
+          <div class="text-[10.5pt] ${pendingLeaveDays > 0 ? 'text-[#b91c1c] font-bold' : 'text-slate-500'}">ลากิจ ${formatNumber(tot.pendingPersonalDays || 0)} วัน • ลาป่วย ${formatNumber(tot.pendingSickDays || 0)} วัน</div>
+        </div>
+        <div class="rounded-lg p-2.5 border border-[#fcd34d]" style="background-color: #fffbeb; border-left: 4px solid #d97706;">
+          <div class="text-[11.5pt] font-bold text-[#b45309]">การสแกนใบหน้า</div>
+          <div class="text-[18pt] font-bold leading-tight text-[#b45309]">${faceScanIssues} <span class="text-[11.5pt] font-normal text-slate-600">ครั้ง</span></div>
+          <div class="text-[10.5pt] text-[#92400e]">ไม่สแกนเข้า ${tot.noIn} • ออก ${tot.noOut} • สาย ${tot.late}</div>
+        </div>
+        <div class="rounded-lg p-2.5 border ${tot.absent > 0 ? 'border-[#fca5a5]' : 'border-[#cbd5e1]'}" style="background-color: ${tot.absent > 0 ? '#fef2f2' : '#f8fafc'}; border-left: 4px solid ${tot.absent > 0 ? '#dc2626' : '#94a3b8'};">
+          <div class="text-[11.5pt] font-bold ${tot.absent > 0 ? 'text-[#b91c1c]' : 'text-slate-700'}">ขาดราชการ (-)</div>
+          <div class="text-[18pt] font-bold leading-tight ${tot.absent > 0 ? 'text-[#dc2626]' : 'text-slate-800'}">${tot.absent} <span class="text-[11.5pt] font-normal text-slate-600">ครั้ง</span></div>
+          <div class="text-[10.5pt] ${tot.absent > 0 ? 'text-[#b91c1c] font-bold' : 'text-slate-500'}">${tot.absent > 0 ? 'พบรายการขาดราชการ โปรดตรวจสอบ' : 'ไม่พบรายการขาดราชการ'}</div>
+        </div>
+        <div class="rounded-lg p-2.5 border border-[#5eead4]" style="background-color: #f0fdfa; border-left: 4px solid #0d9488;">
+          <div class="text-[11.5pt] font-bold text-[#0f766e]">ขอออกนอกบริเวณ รร</div>
+          <div class="text-[18pt] font-bold leading-tight text-[#0f766e]">${tot.earlyOut} <span class="text-[11.5pt] font-normal text-slate-600">ครั้ง</span></div>
+          <div class="text-[10.5pt] text-[#115e59]">${tot.earlyOut > 0 ? 'รวมรหัส ข / ขย / ข/มอ' : 'ไม่พบรายการขอออกนอกบริเวณ'}</div>
+        </div>
       </div>
 
       <table class="font-doc w-full border-collapse border border-[#94a3b8] text-[13.5pt] leading-tight mb-4">
