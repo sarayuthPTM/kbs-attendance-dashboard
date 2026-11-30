@@ -1168,7 +1168,7 @@
     return parts.join('-');
   }
 
-  async function authenticateTeacher(rawInput, isRemembered = false, silent = false) {
+  async function authenticateTeacher(rawInput, isRemembered = false, silent = false, forceRefresh = false) {
     let normalized = '';
     let cidHash = '';
 
@@ -1191,7 +1191,8 @@
     // ดึงข้อมูลสดจาก Google Sheets (ส่งเฉพาะ cidHash ที่เข้ารหัส SHA-256 แล้ว)
     if (hasGasEndpoint()) {
       const res = await callGasApi('getTeacherAttendance', {
-        cidHash
+        cidHash,
+        forceRefresh
       });
       if (res.terms || res.record) {
         state.dataSource = 'gas_live';
@@ -3666,6 +3667,20 @@
     });
 
     // Teacher dashboard actions
+    $('td-btn-refresh').addEventListener('click', async () => {
+      const btn = $('td-btn-refresh');
+      if (!(state.teacherAuthSession && state.teacherAuthSession.cidHash)) return;
+      setButtonLoading(btn, true, 'กำลังซิงค์...');
+      try {
+        await authenticateTeacher({ cidHash: state.teacherAuthSession.cidHash }, false, true, true);
+        renderTeacherDashboard();
+        toast('ดึงข้อมูลล่าสุดจาก Google Sheet เรียบร้อยแล้ว');
+      } catch (err) {
+        toast('อัปเดตไม่สำเร็จ: ' + err.message, 'error');
+      } finally {
+        setButtonLoading(btn, false);
+      }
+    });
     $('td-btn-logout').addEventListener('click', logoutTeacher);
     $('td-btn-print').addEventListener('click', () => window.print());
     $('td-btn-request-correction').addEventListener('click', () => {
@@ -3738,6 +3753,9 @@
       setButtonLoading(btn, true, 'กำลังซิงค์...');
       try {
         await loadAdminRecords(true);
+        if (state.teacherAuthSession && state.teacherAuthSession.cidHash) {
+          await authenticateTeacher({ cidHash: state.teacherAuthSession.cidHash }, false, true, false);
+        }
         toast('ซิงค์ข้อมูลล่าสุดจาก Google Sheets เรียบร้อยแล้ว');
         renderAdminDashboard();
       } catch (err) {

@@ -33,8 +33,8 @@ var CONFIG = {
   CACHE_BUNDLE_KEY: 'kbs_bundle_meta_v4',
   CACHE_CATALOG_KEY: 'kbs_public_catalog_v4',
   CACHE_EPROFILE_KEY: 'kbs_eprofile_live_map_v1',
-  CACHE_TTL_SECONDS: 180,
-  CACHE_EPROFILE_TTL: 600,
+  CACHE_TTL_SECONDS: 60,
+  CACHE_EPROFILE_TTL: 300,
   PRIMARY_ADMIN_CORES: ['ศรายุทธ พงค์ทองเมือง']
 };
 
@@ -550,12 +550,14 @@ function parseTabDataset(tabInfo, forceRefresh) {
 
 function loadCachedFastBundle(forceRefresh) {
   var cache = CacheService.getScriptCache();
+  if (forceRefresh) {
+    invalidateFastBundleCaches();
+  }
   if (!forceRefresh) {
     var bundleStr = cache.get(CONFIG.CACHE_BUNDLE_KEY);
     if (bundleStr) {
       try {
         var meta = JSON.parse(bundleStr);
-        var tabKeys = [];
         var tabsOk = Array.isArray(meta.tabIds) && meta.tabIds.length > 0;
         var tabsDatasets = [];
         if (tabsOk) {
@@ -575,6 +577,7 @@ function loadCachedFastBundle(forceRefresh) {
             tabsDatasets: tabsDatasets,
             settings: meta.settings,
             customPins: meta.customPins,
+            syncedAt: meta.syncedAt || '',
             fromCache: true
           };
         }
@@ -588,13 +591,15 @@ function loadCachedFastBundle(forceRefresh) {
   var customPins = readCustomPinsFromSheet(ss);
   var settings = readSettingsFromSheet(ss, tabsDatasets);
   var ssTitle = ss.getName();
+  var syncedAtNow = Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd HH:mm:ss');
 
   try {
     var metaPayload = JSON.stringify({
       ssTitle: ssTitle,
       tabIds: tabsInfo.map(function(ti) { return ti.id; }),
       settings: settings,
-      customPins: customPins
+      customPins: customPins,
+      syncedAt: syncedAtNow
     });
     if (metaPayload.length < 90000) {
       cache.put(CONFIG.CACHE_BUNDLE_KEY, metaPayload, CONFIG.CACHE_TTL_SECONDS);
@@ -607,6 +612,7 @@ function loadCachedFastBundle(forceRefresh) {
     tabsDatasets: tabsDatasets,
     settings: settings,
     customPins: customPins,
+    syncedAt: syncedAtNow,
     fromCache: false
   };
 }
@@ -1057,7 +1063,7 @@ function handleGetTeacherAttendance(payload, forceRefresh) {
     return { success: false, error: 'พบเลขบัตรในฐานข้อมูลทะเบียนประวัติ แต่ยังไม่พบรายชื่อในชีตลงเวลาปฏิบัติราชการ' };
   }
 
-  var syncedAt = Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd HH:mm:ss');
+  var syncedAt = bundle.syncedAt || Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd HH:mm:ss');
   var fallbackLatest = teacherTerms.length ? teacherTerms[teacherTerms.length - 1] : null;
 
   var adminStatus = isCoreAdmin(coreName, settings);
@@ -1066,6 +1072,7 @@ function handleGetTeacherAttendance(payload, forceRefresh) {
   return {
     success: true,
     source: 'gas_live',
+    fromCache: Boolean(bundle.fromCache),
     spreadsheetTitle: bundle.ssTitle,
     syncedAt: syncedAt,
     cidHash: cidHashOut,
@@ -1086,6 +1093,7 @@ function handleGetTeacherAttendance(payload, forceRefresh) {
       visibleTerms: settings.visibleTerms,
       visibleMonths: settings.visibleMonths,
       announcement: settings.announcement,
+      siteConfig: settings.siteConfig || {},
       updatedAt: settings.updatedAt
     },
     terms: teacherTerms,
@@ -1131,6 +1139,9 @@ function handleGetAdminAllData(payload, forceRefresh) {
   var ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
   if (!verifyAdminAuth(ss, payload)) {
     return { success: false, error: 'คุณไม่มีสิทธิ์ผู้ดูแลระบบ (Admin)' };
+  }
+  if (forceRefresh) {
+    invalidateFastBundleCaches();
   }
 
   var tabsInfo = discoverAttendanceTabs(ss);
