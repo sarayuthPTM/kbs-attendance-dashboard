@@ -2626,11 +2626,11 @@
           <h2 class="text-[15.5pt] font-bold text-white">ตารางสรุปข้อมูลบุคลากรทั้งหมด (${snap.computedRows.length} คน)</h2>
           <span class="text-[12pt] whitespace-nowrap text-[#fde68a]">${esc(snap.termName)} • ${esc(snap.scopeLabel)}</span>
         </div>
-        <table class="w-full border-collapse border border-[#94a3b8] text-[11.5pt] leading-tight mb-3">
+        <table class="w-full border-collapse border border-[#94a3b8] text-[10.5pt] leading-tight mb-3">
           <thead>
             <tr style="background-color: #1e3a8a; color: #ffffff;">
-              <th class="border border-[#475569] px-1.5 py-1.5 text-center whitespace-nowrap">#</th>
-              <th class="border border-[#475569] px-2 py-1.5 text-left">ชื่อ-สกุล / ตำแหน่ง / กลุ่มสาระฯ</th>
+              <th class="border border-[#475569] px-1 py-1.5 text-center whitespace-nowrap">#</th>
+              <th class="border border-[#475569] px-2 py-1.5 text-left whitespace-nowrap">ชื่อ-สกุล</th>
               <th class="border border-[#475569] px-1 py-1.5 text-center whitespace-nowrap">มาปกติ</th>
               <th class="border border-[#475569] px-1 py-1.5 text-center whitespace-nowrap">ราชการ</th>
               <th class="border border-[#475569] px-1 py-1.5 text-center whitespace-nowrap">ลากิจ</th>
@@ -2647,10 +2647,9 @@
           <tbody>
             ${snap.computedRows.map(({ record, stats }, idx) => `
               <tr style="background-color: ${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
-                <td class="border border-[#94a3b8] px-1.5 py-1 text-center text-slate-600">${record.seq}</td>
-                <td class="border border-[#94a3b8] px-2 py-1">
-                  <div class="font-bold leading-tight text-[#0f172a]">${esc(record.name)}</div>
-                  <div class="text-[10.5pt] text-[#475569] leading-tight">${esc(record.position)} • <span class="text-[#1e3a8a]">${esc(resolveStaffDepartment(record))}</span></div>
+                <td class="border border-[#94a3b8] px-1 py-1 text-center text-slate-600 whitespace-nowrap">${record.seq}</td>
+                <td class="border border-[#94a3b8] px-2 py-1 whitespace-nowrap">
+                  <span class="font-bold text-[10.5pt] leading-tight text-[#0f172a]">${esc(record.name)}</span>
                 </td>
                 <td class="border border-[#94a3b8] px-1 py-1 text-center font-bold text-[#047857]">${stats.present}</td>
                 <td class="border border-[#94a3b8] px-1 py-1 text-center font-bold text-[#0369a1]">${stats.duty}</td>
@@ -2667,7 +2666,7 @@
             `).join('')}
           </tbody>
         </table>
-        <p class="text-[12pt] text-[#475569]">* หมายเหตุ: มข = ไม่สแกนเข้า, มอ = ไม่สแกนออก (รายการควบ เช่น ส/มอ นับเข้าทั้งช่องสายและไม่สแกนออก) • ค่าลากิจ/ป่วย/อื่น แสดงเป็น ครั้ง/วัน</p>
+        <p class="text-[11.5pt] text-[#475569]">* หมายเหตุ: มข = ไม่สแกนเข้า, มอ = ไม่สแกนออก (ส/มอ นับควบสายและไม่สแกนออก, ข/มอ นับควบขอออกและไม่สแกนออก) • ค่าลากิจ/ป่วย/อื่น แสดงเป็น ครั้ง/วัน</p>
       </div>
     `;
   }
