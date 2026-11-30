@@ -1178,6 +1178,21 @@ function handleGetAdminAllData(payload, forceRefresh) {
 
   var syncedAt = Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd HH:mm:ss');
 
+  // อุ่น Cache กลางไว้ให้ฝั่งครูพร้อมใช้ทันทีหลังแอดมินกดซิงค์ (รองรับครู 150+ คนอ่านเร็ว <1 วินาที)
+  try {
+    var warmCache = CacheService.getScriptCache();
+    var metaPayload = JSON.stringify({
+      ssTitle: ss.getName(),
+      tabIds: tabsInfo.map(function(ti) { return ti.id; }),
+      settings: settings,
+      customPins: customPins,
+      syncedAt: syncedAt
+    });
+    if (metaPayload.length < 90000) {
+      warmCache.put(CONFIG.CACHE_BUNDLE_KEY, metaPayload, CONFIG.CACHE_TTL_SECONDS);
+    }
+  } catch (e) {}
+
   var enrichedRecords = activeDataset
     ? activeDataset.records.map(function(r) {
         var core = r.coreName || stripNamePrefix(r.name);

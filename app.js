@@ -363,6 +363,8 @@
     teacherSelectedTermId: null,
     teacherSelectedMonthTab: 'all', // 'all' | monthId
     teacherCalendarMonthId: null,
+    lastTeacherSyncMs: 0,
+    lastTeacherDataSignature: '',
     adminCidHash: null,
     charts: {
       tdMonthly: null,
@@ -1085,8 +1087,12 @@
       }
       return;
     }
+    const prevMode = state.mode;
     state.mode = 'teacher';
     renderActiveModeView();
+    if (prevMode === 'admin') {
+      triggerTeacherAutoSync('mode_switch', true);
+    }
   }
 
   function renderActiveModeView() {
@@ -1197,6 +1203,16 @@
       if (res.terms || res.record) {
         state.dataSource = 'gas_live';
         state.syncedAt = res.syncedAt || state.syncedAt;
+        state.lastTeacherSyncMs = Date.now();
+        const nextSig = JSON.stringify({ s: res.settings || null, t: res.terms || null, r: res.record || null });
+        const hasSignatureChanged = Boolean(state.lastTeacherDataSignature && state.lastTeacherDataSignature !== nextSig);
+        state.lastTeacherDataSignature = nextSig;
+
+        if (silent && !forceRefresh && state.currentTeacher && state.teacherAuthSession && state.teacherAuthSession.cidHash === (res.cidHash || cidHash) && !hasSignatureChanged) {
+          updateSyncBadge();
+          return { changed: false };
+        }
+
         if (res.settings) applySettingsFromServer(res.settings);
         const staffInfo = res.profile || res.staff || {};
         const catalogHit = state.staffCatalog.find(s =>
@@ -1225,9 +1241,10 @@
               months: res.months || state.months,
               record: res.record
             }] : []);
-        setAuthenticatedTeacher(person, termsPayload, { cidHash: res.cidHash || cidHash }, isRemembered);
+        setAuthenticatedTeacher(person, termsPayload, { cidHash: res.cidHash || cidHash }, isRemembered, silent);
         if (!silent) toast(`ยินดีต้อนรับ ${person.name}${person.isAdmin ? ' (สิทธิ์ผู้ดูแลระบบ)' : ''}`);
-        return;
+        else if (hasSignatureChanged && !forceRefresh) toast('อัปเดตข้อมูลล่าสุดจาก Google Sheets แล้ว');
+        return { changed: hasSignatureChanged };
       }
     }
 
@@ -1271,10 +1288,13 @@
     if (!silent) toast(`ยินดีต้อนรับ ${offlinePerson.name}${offlinePerson.isAdmin ? ' (สิทธิ์ผู้ดูแลระบบ)' : ''}`);
   }
 
-  function setAuthenticatedTeacher(person, teacherTerms, authHashes, remember) {
+  function setAuthenticatedTeacher(person, teacherTerms, authHashes, remember, preserveView = false) {
     const coreName = person.coreName || stripNamePrefix(person.name);
     const isPrimary = Boolean(person.isPrimaryAdmin || PRIMARY_ADMIN_CORES.includes(coreName));
     const isAdmin = Boolean(person.isAdmin || isPrimary);
+    const prevTermId = state.teacherSelectedTermId;
+    const prevMonthTab = state.teacherSelectedMonthTab;
+    const prevCalMonthId = state.teacherCalendarMonthId;
 
     state.currentTeacher = {
       key: person.key,
@@ -1300,11 +1320,19 @@
     }
 
     const openTerms = getOpenTermsList();
-    const activeTerm = openTerms.length ? openTerms[openTerms.length - 1] : null;
+    const keptTerm = preserveView && prevTermId && openTerms.some(tm => tm.termId === prevTermId)
+      ? openTerms.find(tm => tm.termId === prevTermId)
+      : null;
+    const activeTerm = keptTerm || (openTerms.length ? openTerms[openTerms.length - 1] : null);
     state.teacherSelectedTermId = activeTerm ? activeTerm.termId : null;
     const openMonths = activeTerm ? getVisibleMonthsList(activeTerm.termId) : [];
-    state.teacherSelectedMonthTab = 'all';
-    state.teacherCalendarMonthId = openMonths.length ? openMonths[openMonths.length - 1].id : null;
+    const openMonthIds = openMonths.map(m => m.id);
+    state.teacherSelectedMonthTab = (preserveView && (prevMonthTab === 'all' || openMonthIds.includes(prevMonthTab)))
+      ? prevMonthTab
+      : 'all';
+    state.teacherCalendarMonthId = (preserveView && prevCalMonthId && openMonthIds.includes(prevCalMonthId))
+      ? prevCalMonthId
+      : (openMonths.length ? openMonths[openMonths.length - 1].id : null);
 
     sessionStorage.setItem(SS_TEACHER_AUTH_KEY, JSON.stringify(state.teacherAuthSession));
     if (remember) {
@@ -1314,11 +1342,38 @@
     renderActiveModeView();
   }
 
+  let autoSyncInFlight = false;
+  const AUTO_SYNC_COOLDOWN_MS = 35000;
+
+  async function triggerTeacherAutoSync(reason = 'auto', bypassCooldown = false) {
+    if (autoSyncInFlight) return;
+    if (!hasGasEndpoint()) return;
+    if (state.mode !== 'teacher') return;
+    if (!(state.currentTeacher && state.teacherAuthSession && state.teacherAuthSession.cidHash)) return;
+    const elapsed = Date.now() - (state.lastTeacherSyncMs || 0);
+    if (!bypassCooldown && elapsed < AUTO_SYNC_COOLDOWN_MS) return;
+
+    autoSyncInFlight = true;
+    try {
+      if (reason === 'interval' || reason === 'visibility') {
+        await sleepMs(Math.floor(Math.random() * 1800));
+      }
+      if (state.mode !== 'teacher' || !(state.teacherAuthSession && state.teacherAuthSession.cidHash)) return;
+      await authenticateTeacher({ cidHash: state.teacherAuthSession.cidHash }, false, true, false);
+    } catch (e) {
+      // Auto-Sync แบบเงียบ ไม่รบกวนหน้าจอผู้ใช้หากเครือข่ายสะดุดชั่วคราว
+    } finally {
+      autoSyncInFlight = false;
+    }
+  }
+
   function logoutTeacher() {
     state.currentTeacher = null;
     state.teacherAuthSession = null;
     state.adminCidHash = null;
     state.adminRecords = null;
+    state.lastTeacherSyncMs = 0;
+    state.lastTeacherDataSignature = '';
     state.adminRecordsByTerm = fallbackData && fallbackData.records ? { '0': fallbackData.records } : {};
     state.mode = 'teacher';
     sessionStorage.removeItem(SS_TEACHER_AUTH_KEY);
@@ -4096,6 +4151,16 @@
 
     updateSyncBadge();
     renderActiveModeView();
+
+    // Auto-Sync เงียบๆ เมื่อครูสลับแท็บกลับมาดูหน้าเว็บ หรือเปิดหน้าค้างไว้
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') triggerTeacherAutoSync('visibility');
+    });
+    window.addEventListener('focus', () => triggerTeacherAutoSync('focus'));
+    window.addEventListener('online', () => triggerTeacherAutoSync('online', true));
+    setInterval(() => {
+      if (document.visibilityState === 'visible') triggerTeacherAutoSync('interval');
+    }, 90000);
   }
 
   document.addEventListener('DOMContentLoaded', boot);
