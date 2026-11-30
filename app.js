@@ -735,9 +735,16 @@
     return Boolean((state.settings.gasUrl || '').trim() || state.vercelProxyAvailable);
   }
 
-  async function callGasApi(action, payload = {}) {
-    const gasUrl = (state.settings.gasUrl || '').trim();
-    const body = JSON.stringify({ action, ...payload });
+  function sleepMs(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  function isTransientGasMessage(msg) {
+    return /too many|quota|busy|timeout|timed out|unavailable|limit|exceeded|lock|429|502|503|504/i.test(String(msg || ''));
+  }
+
+  async function callGasApiOnce(body, gasUrl) {
+    let lastTransientErr = null;
 
     // ยิงตรงเข้า Google Apps Script ก่อนเมื่อมี URL (ลดการวิ่งอ้อมเซิร์ฟเวอร์ Vercel ต่างประเทศ ทำให้เร็วขึ้น 2-3 เท่า)
     if (gasUrl && /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(gasUrl)) {
@@ -751,16 +758,21 @@
         if (directRes.ok) {
           const directData = await directRes.json();
           if (directData && directData.success !== undefined) {
-            if (!directData.success) throw new Error(directData.error || 'GAS ตอบกลับไม่สำเร็จ');
+            if (!directData.success) {
+              const err = new Error(directData.error || 'GAS ตอบกลับไม่สำเร็จ');
+              if (!isTransientGasMessage(directData.error)) err.noRetry = true;
+              throw err;
+            }
             return directData;
           }
+        } else {
+          lastTransientErr = new Error(`HTTP ${directRes.status}`);
         }
       } catch (directErr) {
-        if (!isHttpOrigin() || directErr.message === 'GAS ตอบกลับไม่สำเร็จ' || (directErr.message && !/fetch|network|cors/i.test(directErr.message))) {
-          if (!isHttpOrigin()) throw directErr;
-          if (!/Failed to fetch|NetworkError|Load failed|CORS/i.test(directErr.message || '')) {
-            throw directErr;
-          }
+        if (directErr && directErr.noRetry) throw directErr;
+        lastTransientErr = directErr;
+        if (!isHttpOrigin() && !isTransientGasMessage(directErr && directErr.message) && !/fetch|network|cors|json|unexpected token/i.test((directErr && directErr.message) || '')) {
+          throw directErr;
         }
       }
     }
@@ -771,19 +783,51 @@
       if (gasUrl) headers['x-gas-url'] = gasUrl;
       const proxyRes = await fetch('/api/gas', { method: 'POST', headers, body });
       if (proxyRes.status !== 404) {
-        const proxyData = await proxyRes.json();
-        if (proxyData && proxyData.notConfigured && !gasUrl) {
-          throw new Error(proxyData.error || 'ยังไม่ได้ตั้งค่า GAS_API_URL');
+        if (proxyRes.ok || proxyRes.status === 400 || proxyRes.status === 403) {
+          const proxyData = await proxyRes.json();
+          if (proxyData && proxyData.notConfigured && !gasUrl) {
+            const cfgErr = new Error(proxyData.error || 'ยังไม่ได้ตั้งค่า GAS_API_URL');
+            cfgErr.noRetry = true;
+            throw cfgErr;
+          }
+          if (proxyData && proxyData.success !== undefined) {
+            state.vercelProxyAvailable = true;
+            if (!proxyData.success) {
+              const err = new Error(proxyData.error || 'GAS ตอบกลับไม่สำเร็จ');
+              if (!isTransientGasMessage(proxyData.error)) err.noRetry = true;
+              throw err;
+            }
+            return proxyData;
+          }
         }
-        if (proxyData && proxyData.success !== undefined) {
-          state.vercelProxyAvailable = true;
-          if (!proxyData.success) throw new Error(proxyData.error || 'GAS ตอบกลับไม่สำเร็จ');
-          return proxyData;
-        }
+        lastTransientErr = new Error(`Proxy HTTP ${proxyRes.status}`);
       }
     }
 
-    throw new Error('ไม่สามารถเชื่อมต่อ Google Apps Script API ได้');
+    throw lastTransientErr || new Error('ไม่สามารถเชื่อมต่อ Google Apps Script API ได้');
+  }
+
+  async function callGasApi(action, payload = {}) {
+    const gasUrl = (state.settings.gasUrl || '').trim();
+    const body = JSON.stringify({ action, ...payload });
+    const maxRetries = 3;
+    const baseDelays = [350, 900, 1800];
+    let lastErr = null;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        return await callGasApiOnce(body, gasUrl);
+      } catch (err) {
+        lastErr = err;
+        if (err && err.noRetry) throw err;
+        if (attempt >= maxRetries) break;
+        const base = baseDelays[attempt] || 1800;
+        const jitter = Math.floor(Math.random() * (base * 0.8 + 200));
+        await sleepMs(base + jitter);
+      }
+    }
+
+    throw lastErr || new Error('ไม่สามารถเชื่อมต่อ Google Apps Script API ได้');
   }
 
   function saveSettingsLocal() {
