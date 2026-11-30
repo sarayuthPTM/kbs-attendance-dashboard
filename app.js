@@ -1431,16 +1431,12 @@
     const scopeMonthIds = state.teacherSelectedMonthTab === 'all' ? openIds : [state.teacherSelectedMonthTab];
     const stats = sumStats(activeRecord, scopeMonthIds);
 
-    // 4 KPI Cards
+    // 6 KPI Cards
     const totalWorkDays = stats.present + stats.duty;
     const denominator = totalWorkDays + stats.totalLeaveDays + stats.absent;
     const attRate = denominator > 0 ? Math.round((totalWorkDays / denominator) * 100) : 100;
-    const scanIssues = stats.noIn + stats.noOut + stats.late + stats.earlyOut;
-
+    const faceScanIssues = stats.noIn + stats.noOut + stats.late;
     const pendingLeaveDays = (stats.pendingSickDays || 0) + (stats.pendingPersonalDays || 0);
-    const pendingBadgeHtml = pendingLeaveDays > 0
-      ? `<p class="text-[11px] font-bold text-red-600 mt-1">⚠️ ค้างส่งใบลา ${formatNumber(pendingLeaveDays)} วัน (คป ${formatNumber(stats.pendingSickDays)} / คก ${formatNumber(stats.pendingPersonalDays)})</p>`
-      : '';
 
     $('td-kpi-grid').innerHTML = `
       <div class="rounded-3xl bg-white/95 backdrop-blur border border-slate-200/90 border-l-4 border-l-emerald-500 p-4 sm:p-5 shadow-md hover:-translate-y-0.5 hover:shadow-lg transition-all">
@@ -1458,15 +1454,22 @@
         </div>
         <p class="text-2xl sm:text-3xl font-bold text-slate-900 mt-2 tabular-nums">${formatNumber(stats.totalLeaveDays)} <span class="text-xs font-medium text-slate-500">วัน (${stats.totalLeaveCount} ครั้ง)</span></p>
         <p class="text-[11px] text-slate-600 mt-1.5">ลากิจ ${formatNumber(stats.personalDays)} วัน • ลาป่วย ${formatNumber(stats.sickDays)} วัน • อื่นๆ ${formatNumber(stats.otherLeaveDays)} วัน</p>
-        ${pendingBadgeHtml}
+      </div>
+      <div class="rounded-3xl bg-white/95 backdrop-blur border border-slate-200/90 border-l-4 ${pendingLeaveDays > 0 ? 'border-l-red-600' : 'border-l-slate-300'} p-4 sm:p-5 shadow-md hover:-translate-y-0.5 hover:shadow-lg transition-all">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold text-slate-500">ค้างใบลา (คป / คก)</span>
+          <span class="w-9 h-9 rounded-2xl ${pendingLeaveDays > 0 ? 'bg-red-100 text-red-600' : 'bg-slate-100 text-slate-500'} flex items-center justify-center"><i data-lucide="file-warning" class="w-4 h-4"></i></span>
+        </div>
+        <p class="text-2xl sm:text-3xl font-bold ${pendingLeaveDays > 0 ? 'text-red-600' : 'text-slate-900'} mt-2 tabular-nums">${formatNumber(pendingLeaveDays)} <span class="text-xs font-medium text-slate-500">วัน</span></p>
+        <p class="text-[11px] ${pendingLeaveDays > 0 ? 'text-red-700 font-semibold' : 'text-slate-500'} mt-1.5">ลากิจ ${formatNumber(stats.pendingPersonalDays || 0)} วัน • ลาป่วย ${formatNumber(stats.pendingSickDays || 0)} วัน</p>
       </div>
       <div class="rounded-3xl bg-white/95 backdrop-blur border border-slate-200/90 border-l-4 border-l-amber-500 p-4 sm:p-5 shadow-md hover:-translate-y-0.5 hover:shadow-lg transition-all">
         <div class="flex items-center justify-between">
-          <span class="text-xs font-semibold text-slate-500">การสแกนนิ้ว / สาย / ขอออก</span>
-          <span class="w-9 h-9 rounded-2xl bg-amber-100/80 text-amber-700 flex items-center justify-center"><i data-lucide="fingerprint" class="w-4 h-4"></i></span>
+          <span class="text-xs font-semibold text-slate-500">การสแกนใบหน้า</span>
+          <span class="w-9 h-9 rounded-2xl bg-amber-100/80 text-amber-700 flex items-center justify-center"><i data-lucide="scan-face" class="w-4 h-4"></i></span>
         </div>
-        <p class="text-2xl sm:text-3xl font-bold text-slate-900 mt-2 tabular-nums">${scanIssues} <span class="text-xs font-medium text-slate-500">รายการ</span></p>
-        <p class="text-[11px] text-amber-800 font-medium mt-1.5">สาย ${stats.late} • ไม่สแกนเข้า ${stats.noIn} • ออก ${stats.noOut} • ขอออก ${stats.earlyOut}</p>
+        <p class="text-2xl sm:text-3xl font-bold text-slate-900 mt-2 tabular-nums">${faceScanIssues} <span class="text-xs font-medium text-slate-500">ครั้ง</span></p>
+        <p class="text-[11px] text-amber-800 font-medium mt-1.5">ไม่สแกนเข้า ${stats.noIn} • ออก ${stats.noOut} • สาย ${stats.late}</p>
       </div>
       <div class="rounded-3xl bg-white/95 backdrop-blur border border-slate-200/90 border-l-4 ${stats.absent > 0 ? 'border-l-red-600' : 'border-l-slate-300'} p-4 sm:p-5 shadow-md hover:-translate-y-0.5 hover:shadow-lg transition-all">
         <div class="flex items-center justify-between">
@@ -1475,6 +1478,14 @@
         </div>
         <p class="text-2xl sm:text-3xl font-bold ${stats.absent > 0 ? 'text-red-600' : 'text-slate-900'} mt-2 tabular-nums">${stats.absent} <span class="text-xs font-medium text-slate-500">ครั้ง</span></p>
         <p class="text-[11px] text-slate-500 mt-1.5">${stats.absent > 0 ? 'พบรายการขาดราชการ โปรดตรวจสอบ' : 'ไม่พบรายการขาดราชการ'}</p>
+      </div>
+      <div class="rounded-3xl bg-white/95 backdrop-blur border border-slate-200/90 border-l-4 border-l-teal-500 p-4 sm:p-5 shadow-md hover:-translate-y-0.5 hover:shadow-lg transition-all">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold text-slate-500">ขอออกนอกบริเวณ รร</span>
+          <span class="w-9 h-9 rounded-2xl bg-teal-100/80 text-teal-700 flex items-center justify-center"><i data-lucide="door-open" class="w-4 h-4"></i></span>
+        </div>
+        <p class="text-2xl sm:text-3xl font-bold text-slate-900 mt-2 tabular-nums">${stats.earlyOut} <span class="text-xs font-medium text-slate-500">ครั้ง</span></p>
+        <p class="text-[11px] text-teal-700 font-medium mt-1.5">${stats.earlyOut > 0 ? 'รวมรหัส ข / ขย / ข/มอ' : 'ไม่พบรายการขอออกนอกบริเวณ'}</p>
       </div>
     `;
 
