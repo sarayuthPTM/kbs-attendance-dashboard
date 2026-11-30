@@ -30,15 +30,20 @@
   const CODE_LEGEND = [
     { code: '/', label: 'มาปฏิบัติราชการปกติ', badgeCls: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
     { code: 'ร', label: 'ไปราชการ', badgeCls: 'bg-sky-100 text-sky-800 border-sky-200' },
+    { code: 'ว', label: 'วงโยพานักเรียนไป', badgeCls: 'bg-sky-100 text-sky-800 border-sky-200' },
     { code: 'ส', label: 'มาสาย', badgeCls: 'bg-amber-100 text-amber-800 border-amber-300' },
     { code: 'มข', label: 'ไม่สแกนนิ้วเข้า (no in)', badgeCls: 'bg-purple-100 text-purple-800 border-purple-200' },
     { code: 'มอ', label: 'ไม่สแกนนิ้วออก (no out)', badgeCls: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
     { code: 'ส/มอ', label: 'สาย + ไม่สแกนออก', badgeCls: 'bg-orange-100 text-orange-800 border-orange-300' },
-    { code: 'ข / ขย', label: 'ขออนุญาตออก (รวม ข/มอ)', badgeCls: 'bg-teal-100 text-teal-800 border-teal-200' },
+    { code: 'ข', label: 'ขออนุญาตออก', badgeCls: 'bg-teal-100 text-teal-800 border-teal-200' },
+    { code: 'ขย', label: 'ขออนุญาตออกและไม่ต้องกลับมาสแกน', badgeCls: 'bg-teal-100 text-teal-800 border-teal-200' },
+    { code: 'ข/มอ', label: 'ขอออกแต่ไม่กลับมาสแกน', badgeCls: 'bg-teal-100 text-teal-800 border-teal-200' },
     { code: 'ก / กช / กบ', label: 'ลากิจ (กช/กบ = 0.5 วัน)', badgeCls: 'bg-pink-100 text-pink-800 border-pink-200' },
     { code: 'ป / ปช / ปบ', label: 'ลาป่วย (ปช/ปบ = 0.5 วัน)', badgeCls: 'bg-rose-100 text-rose-800 border-rose-200' },
     { code: 'ค / บ / ภ', label: 'ลาคลอด / ลาบวช / ลาช่วยภริยาฯ', badgeCls: 'bg-fuchsia-100 text-fuchsia-800 border-fuchsia-200' },
-    { code: '-', label: 'ขาดราชการ', badgeCls: 'bg-red-600 text-white border-red-700' }
+    { code: '-', label: 'ขาดราชการ', badgeCls: 'bg-red-600 text-white border-red-700' },
+    { code: 'คป', label: 'ค้างส่งใบลาป่วย', badgeCls: 'bg-red-600 text-white border-red-700' },
+    { code: 'คก', label: 'ค้างส่งใบลากิจ', badgeCls: 'bg-red-600 text-white border-red-700' }
   ];
 
   // -------------------- 2. PURE JS SHA-256 (WORKS ON file:// AND https://) --------------------
@@ -494,16 +499,24 @@
     if (!v) return { type: 'empty', label: 'ไม่มีข้อมูล / วันหยุด', short: '', badgeCls: 'bg-slate-50 text-slate-300 border-slate-100' };
     if (v === '/') return { type: 'present', label: 'มาปฏิบัติราชการปกติ', short: '/', badgeCls: 'bg-emerald-100 text-emerald-800 border-emerald-200' };
     if (v === 'ร') return { type: 'duty', label: 'ไปราชการ', short: 'ร', badgeCls: 'bg-sky-100 text-sky-800 border-sky-200' };
-    if (v === '-') return { type: 'absent', label: 'ขาดราชการ', short: '-', badgeCls: 'bg-red-600 text-white border-red-700' };
+    if (v === 'ว') return { type: 'duty_band', label: 'วงโยพานักเรียนไป', short: 'ว', badgeCls: 'bg-sky-100 text-sky-800 border-sky-200' };
+    if (v === '-') return { type: 'absent', label: 'ขาดราชการ', short: '-', badgeCls: 'bg-red-600 text-white border-red-700', isRedAlert: true };
+    if (v === 'คป' || v.startsWith('คป/')) {
+      const days = v.startsWith('คป/') ? v.slice(3) + ' วัน' : '1 วัน';
+      return { type: 'pending_sick', label: `ค้างส่งใบลาป่วย (${days})`, short: v, badgeCls: 'bg-red-600 text-white border-red-700', isRedAlert: true };
+    }
+    if (v === 'คก' || v.startsWith('คก/')) {
+      const days = v.startsWith('คก/') ? v.slice(3) + ' วัน' : '1 วัน';
+      return { type: 'pending_personal', label: `ค้างส่งใบลากิจ (${days})`, short: v, badgeCls: 'bg-red-600 text-white border-red-700', isRedAlert: true };
+    }
     if (v === 'ส') return { type: 'late', label: 'มาสาย', short: 'ส', badgeCls: 'bg-amber-100 text-amber-800 border-amber-300' };
     if (v === 'ส/มอ') return { type: 'late_no_out', label: 'มาสาย + ไม่สแกนนิ้วออก', short: 'ส/มอ', badgeCls: 'bg-orange-100 text-orange-800 border-orange-300' };
     if (v === 'ส/ขย') return { type: 'late_early', label: 'มาสาย + ขออนุญาตออก', short: 'ส/ขย', badgeCls: 'bg-orange-100 text-orange-800 border-orange-300' };
     if (v === 'มข') return { type: 'no_in', label: 'ไม่สแกนนิ้วเข้า (no in)', short: 'มข', badgeCls: 'bg-purple-100 text-purple-800 border-purple-200' };
     if (v === 'มอ') return { type: 'no_out', label: 'ไม่สแกนนิ้วออก (no out)', short: 'มอ', badgeCls: 'bg-indigo-100 text-indigo-800 border-indigo-200' };
-    if (v === 'ข' || v === 'ขย' || v === 'ข/มอ') {
-      const extra = v === 'ข/มอ' ? 'ขออนุญาตออก + ไม่สแกนออก' : 'ขออนุญาตออก';
-      return { type: 'early_out', label: extra, short: v, badgeCls: 'bg-teal-100 text-teal-800 border-teal-200' };
-    }
+    if (v === 'ข') return { type: 'early_out', label: 'ขออนุญาตออก', short: 'ข', badgeCls: 'bg-teal-100 text-teal-800 border-teal-200' };
+    if (v === 'ขย') return { type: 'early_out_no_return', label: 'ขออนุญาตออกและไม่ต้องกลับมาสแกน', short: 'ขย', badgeCls: 'bg-teal-100 text-teal-800 border-teal-200' };
+    if (v === 'ข/มอ') return { type: 'early_out_no_out', label: 'ขอออกแต่ไม่กลับมาสแกน', short: 'ข/มอ', badgeCls: 'bg-teal-100 text-teal-800 border-teal-200' };
     if (v.startsWith('ก')) {
       const days = v.startsWith('ก/') ? v.slice(2) + ' วัน' : (v === 'กช' ? 'ครึ่งวันเช้า' : v === 'กบ' ? 'ครึ่งวันบ่าย' : '1 วัน');
       return { type: 'leave_personal', label: `ลากิจ (${days})`, short: v, badgeCls: 'bg-pink-100 text-pink-800 border-pink-200' };
@@ -534,6 +547,8 @@
       duty: 0,
       personalCount: 0, personalDays: 0,
       sickCount: 0, sickDays: 0,
+      pendingPersonalCount: 0, pendingPersonalDays: 0,
+      pendingSickCount: 0, pendingSickDays: 0,
       maternityCount: 0, maternityDays: 0,
       ordainCount: 0, ordainDays: 0,
       paternityCount: 0, paternityDays: 0,
@@ -552,9 +567,21 @@
       const v = String(monthData.days[idx] || '').trim();
       if (!v) continue;
       if (v === '/') { stats.present++; continue; }
-      if (v === 'ร') { stats.duty++; continue; }
+      if (v === 'ร' || v === 'ว') { stats.duty++; continue; }
 
-      if (v.startsWith('ก')) {
+      if (v === 'คป' || v.startsWith('คป/')) {
+        const d = v.startsWith('คป/') ? (parseFloat(v.slice(3)) || 0) : 1;
+        stats.sickCount++;
+        stats.sickDays += d;
+        stats.pendingSickCount++;
+        stats.pendingSickDays += d;
+      } else if (v === 'คก' || v.startsWith('คก/')) {
+        const d = v.startsWith('คก/') ? (parseFloat(v.slice(3)) || 0) : 1;
+        stats.personalCount++;
+        stats.personalDays += d;
+        stats.pendingPersonalCount++;
+        stats.pendingPersonalDays += d;
+      } else if (v.startsWith('ก')) {
         stats.personalCount++;
         if (v.startsWith('ก/')) stats.personalDays += parseFloat(v.slice(2)) || 0;
         else if (v === 'ก') stats.personalDays += 1;
@@ -579,7 +606,7 @@
       }
 
       if (v === 'มข') stats.noIn++;
-      if (v === 'มอ' || v === 'ส/มอ') stats.noOut++;
+      if (v === 'มอ' || v === 'ส/มอ' || v === 'ข/มอ') stats.noOut++;
       if (v === 'ส' || v === 'ส/มอ' || v === 'ส/ขย') stats.late++;
       if (v === '-') stats.absent++;
       if (v === 'ข' || v === 'ขย' || v === 'ข/มอ') stats.earlyOut++;
@@ -1410,6 +1437,11 @@
     const attRate = denominator > 0 ? Math.round((totalWorkDays / denominator) * 100) : 100;
     const scanIssues = stats.noIn + stats.noOut + stats.late + stats.earlyOut;
 
+    const pendingLeaveDays = (stats.pendingSickDays || 0) + (stats.pendingPersonalDays || 0);
+    const pendingBadgeHtml = pendingLeaveDays > 0
+      ? `<p class="text-[11px] font-bold text-red-600 mt-1">⚠️ ค้างส่งใบลา ${formatNumber(pendingLeaveDays)} วัน (คป ${formatNumber(stats.pendingSickDays)} / คก ${formatNumber(stats.pendingPersonalDays)})</p>`
+      : '';
+
     $('td-kpi-grid').innerHTML = `
       <div class="rounded-3xl bg-white/95 backdrop-blur border border-slate-200/90 border-l-4 border-l-emerald-500 p-4 sm:p-5 shadow-md hover:-translate-y-0.5 hover:shadow-lg transition-all">
         <div class="flex items-center justify-between">
@@ -1426,6 +1458,7 @@
         </div>
         <p class="text-2xl sm:text-3xl font-bold text-slate-900 mt-2 tabular-nums">${formatNumber(stats.totalLeaveDays)} <span class="text-xs font-medium text-slate-500">วัน (${stats.totalLeaveCount} ครั้ง)</span></p>
         <p class="text-[11px] text-slate-600 mt-1.5">ลากิจ ${formatNumber(stats.personalDays)} วัน • ลาป่วย ${formatNumber(stats.sickDays)} วัน • อื่นๆ ${formatNumber(stats.otherLeaveDays)} วัน</p>
+        ${pendingBadgeHtml}
       </div>
       <div class="rounded-3xl bg-white/95 backdrop-blur border border-slate-200/90 border-l-4 border-l-amber-500 p-4 sm:p-5 shadow-md hover:-translate-y-0.5 hover:shadow-lg transition-all">
         <div class="flex items-center justify-between">
@@ -1590,10 +1623,10 @@
           type="button"
           data-day="${day}"
           data-tip="${esc(tooltipText)}"
-          class="cal-day-btn h-14 sm:h-16 rounded-xl border p-1.5 flex flex-col justify-between items-start text-left transition hover:scale-[1.03] hover:shadow-md ${cellBg} ${todayRingCls} ${isMergeCont ? 'opacity-80 border-dashed' : ''}"
+          class="cal-day-btn h-14 sm:h-16 rounded-xl border p-1.5 flex flex-col justify-between items-start text-left transition hover:scale-[1.03] hover:shadow-md ${cellBg} ${todayRingCls} ${isMergeCont ? (meta.isRedAlert ? 'opacity-90 border-dashed' : 'opacity-80 border-dashed') : ''}"
         >
           <div class="w-full flex items-center justify-between gap-1">
-            <span class="text-[11px] font-bold leading-none ${isTodayCell ? 'text-kbs-navyDark underline decoration-amber-500 decoration-2' : (isWeekend && !displayCode ? 'text-rose-400' : '')}">${day}</span>
+            <span class="text-[11px] font-bold leading-none ${isTodayCell && !meta.isRedAlert ? 'text-kbs-navyDark underline decoration-amber-500 decoration-2' : (isWeekend && !displayCode ? 'text-rose-400' : '')}">${day}</span>
             ${isTodayCell ? `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-kbs-navy text-white text-[8px] sm:text-[9px] font-bold leading-none shadow-sm"><span class="w-1.5 h-1.5 rounded-full ${today.dotCls}"></span><span>วันนี้</span></span>` : ''}
           </div>
           <span class="w-full text-center text-[11px] sm:text-xs font-extrabold truncate">${displayCode ? esc(badgeLabel) : (isTodayCell ? `<span class="text-[10px] font-bold text-kbs-navy">${esc(today.weekdayFull)}</span>` : (isWeekend ? '<span class="text-[9px] font-normal">หยุด</span>' : ''))}</span>
