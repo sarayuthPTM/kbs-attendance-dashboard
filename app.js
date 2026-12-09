@@ -343,6 +343,8 @@
     adminSelectedTermId: '0',
     adminRecordsByTerm: fallbackData && fallbackData.records ? { '0': fallbackData.records } : {},
     adminRecords: null,
+    adminRecordsLoadedFromGas: false,
+    lastAdminLoadMs: 0,
     settings: {
       visibleTerms: { '0': true },
       visibleMonths: buildDefaultVisibleMonths('0', initialMonths),
@@ -1078,7 +1080,8 @@
       }
       state.mode = 'admin';
       renderActiveModeView();
-      if (!state.adminRecords && state.adminCidHash) {
+      const adminNeedsRefresh = !state.adminRecords || !state.adminRecordsLoadedFromGas || (Date.now() - (state.lastAdminLoadMs || 0) > 30000);
+      if (adminNeedsRefresh && state.adminCidHash) {
         try {
           await loadAdminRecords(false);
           renderAdminDashboard();
@@ -1545,6 +1548,8 @@
     state.teacherAuthSession = null;
     state.adminCidHash = null;
     state.adminRecords = null;
+    state.adminRecordsLoadedFromGas = false;
+    state.lastAdminLoadMs = 0;
     state.lastTeacherSyncMs = 0;
     state.lastTeacherDataSignature = '';
     state.shownRedAlertPopupKey = '';
@@ -2233,6 +2238,8 @@
             renderRequestsBadge();
           }
           state.dataSource = 'gas_live';
+          state.adminRecordsLoadedFromGas = true;
+          state.lastAdminLoadMs = Date.now();
           state.syncedAt = res.syncedAt || new Date().toISOString();
           updateSyncBadge();
           return;
@@ -2308,6 +2315,11 @@
     });
     toggleAdminSidebarDrawer(false);
     renderAdminDashboard();
+    if (tabName === 'requests' && state.adminCidHash && (!state.adminRecordsLoadedFromGas || Date.now() - (state.lastAdminLoadMs || 0) > 15000)) {
+      loadAdminRecords(false).then(() => {
+        if (state.mode === 'admin' && state.adTab === 'requests') renderAdminRequestsTab();
+      }).catch(() => {});
+    }
   }
 
   function renderAdminDashboard() {
@@ -3705,18 +3717,25 @@
       btn.addEventListener('click', async () => {
         const id = btn.getAttribute('data-toggle-req');
         const nextStatus = btn.getAttribute('data-cur') === 'resolved' ? 'pending' : 'resolved';
-        if (hasGasEndpoint() && state.adminCidHash) {
-          await callGasApi('updateCorrectionStatus', {
-            adminCidHash: state.adminCidHash,
-            id,
-            status: nextStatus
-          });
+        setButtonLoading(btn, true, 'กำลังบันทึก...');
+        try {
+          if (hasGasEndpoint() && state.adminCidHash) {
+            await callGasApi('updateCorrectionStatus', {
+              adminCidHash: state.adminCidHash,
+              id,
+              status: nextStatus
+            });
+          }
+          const target = state.corrections.find(x => x.id === id);
+          if (target) target.status = nextStatus;
+          renderRequestsBadge();
+          renderAdminRequestsTab();
+          toast('อัปเดตสถานะคำร้องแล้ว');
+        } catch (err) {
+          toast('อัปเดตสถานะไม่สำเร็จ: ' + err.message, 'error');
+        } finally {
+          setButtonLoading(btn, false);
         }
-        const target = state.corrections.find(x => x.id === id);
-        if (target) target.status = nextStatus;
-        renderRequestsBadge();
-        renderAdminRequestsTab();
-        toast('อัปเดตสถานะคำร้องแล้ว');
       });
     });
   }
@@ -3977,6 +3996,20 @@
         renderAdminDashboard();
       } catch (err) {
         toast('ซิงค์ไม่สำเร็จ: ' + err.message, 'error');
+      } finally {
+        setButtonLoading(btn, false);
+      }
+    });
+
+    $('btn-ad-refresh-requests').addEventListener('click', async () => {
+      const btn = $('btn-ad-refresh-requests');
+      setButtonLoading(btn, true, 'กำลังโหลด...');
+      try {
+        await loadAdminRecords(true);
+        renderAdminRequestsTab();
+        toast(`อัปเดตคำร้องล่าสุดแล้ว (${state.corrections.length} รายการ)`);
+      } catch (err) {
+        toast('โหลดคำร้องไม่สำเร็จ: ' + err.message, 'error');
       } finally {
         setButtonLoading(btn, false);
       }
