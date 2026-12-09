@@ -360,6 +360,7 @@
     customPinKeysFromGas: new Set(),
     customPinCoresFromGas: new Set(),
     corrections: [],
+    teacherCorrections: [],
     currentTeacher: null, // { key, coreName, name, position, group, department, avatarUrl, isAdmin, isPrimaryAdmin, terms: [...] }
     teacherAuthSession: null, // { staffKey, coreName, cidHash }
     teacherSelectedTermId: null,
@@ -1208,7 +1209,19 @@
         state.dataSource = 'gas_live';
         state.syncedAt = res.syncedAt || state.syncedAt;
         state.lastTeacherSyncMs = Date.now();
-        const nextSig = JSON.stringify({ s: res.settings || null, t: res.terms || null, r: res.record || null });
+        const incomingCorrections = Array.isArray(res.myCorrections) ? res.myCorrections : [];
+        const prevById = new Map((state.teacherCorrections || []).map(x => [x.id, x]));
+        const hasNewReply = silent && incomingCorrections.some(item => {
+          if (!item || !item.adminReply) return false;
+          const prev = prevById.get(item.id);
+          return !prev || prev.adminReply !== item.adminReply;
+        });
+        const nextSig = JSON.stringify({
+          s: res.settings || null,
+          t: res.terms || null,
+          r: res.record || null,
+          c: incomingCorrections
+        });
         const hasSignatureChanged = Boolean(state.lastTeacherDataSignature && state.lastTeacherDataSignature !== nextSig);
         state.lastTeacherDataSignature = nextSig;
 
@@ -1217,6 +1230,7 @@
           return { changed: false };
         }
 
+        state.teacherCorrections = incomingCorrections;
         if (res.settings) applySettingsFromServer(res.settings);
         const staffInfo = res.profile || res.staff || {};
         const catalogHit = state.staffCatalog.find(s =>
@@ -1246,7 +1260,9 @@
               record: res.record
             }] : []);
         const alerted = setAuthenticatedTeacher(person, termsPayload, { cidHash: res.cidHash || cidHash }, isRemembered, silent);
-        if (!alerted) {
+        if (hasNewReply) {
+          toast('แอดมินตอบกลับคำร้องขอตรวจสอบข้อมูลของคุณแล้ว');
+        } else if (!alerted) {
           if (!silent) toast(`ยินดีต้อนรับ ${person.name}${person.isAdmin ? ' (สิทธิ์ผู้ดูแลระบบ)' : ''}`);
           else if (hasSignatureChanged && !forceRefresh) toast('อัปเดตข้อมูลล่าสุดจาก Google Sheets แล้ว');
         }
@@ -1553,6 +1569,7 @@
     state.lastTeacherSyncMs = 0;
     state.lastTeacherDataSignature = '';
     state.shownRedAlertPopupKey = '';
+    state.teacherCorrections = [];
     state.adminRecordsByTerm = fallbackData && fallbackData.records ? { '0': fallbackData.records } : {};
     state.mode = 'teacher';
     sessionStorage.removeItem(SS_TEACHER_AUTH_KEY);
@@ -1603,6 +1620,63 @@
     `;
   }
 
+  function renderTeacherRequestsBox() {
+    const box = $('td-my-requests-box');
+    const badgeEl = $('td-my-requests-badge');
+    const listEl = $('td-my-requests-list');
+    if (!box || !badgeEl || !listEl) return;
+
+    const items = Array.isArray(state.teacherCorrections) ? state.teacherCorrections : [];
+    if (items.length === 0) {
+      box.classList.add('hidden');
+      listEl.innerHTML = '';
+      return;
+    }
+
+    box.classList.remove('hidden');
+    const pendingCount = items.filter(x => x.status !== 'resolved').length;
+    const repliedCount = items.filter(x => Boolean(x.adminReply)).length;
+    badgeEl.textContent = pendingCount > 0
+      ? `รอตรวจสอบ ${pendingCount} • ทั้งหมด ${items.length} รายการ`
+      : `ดำเนินการแล้ว (${repliedCount > 0 ? `มีคำตอบ ${repliedCount}` : `${items.length} รายการ`})`;
+    badgeEl.className = `px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+      pendingCount > 0 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'
+    }`;
+
+    listEl.innerHTML = items.map(c => {
+      const done = c.status === 'resolved';
+      const hasReply = Boolean(c.adminReply);
+      const replyHtml = hasReply
+        ? `
+          <div class="mt-2 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-950 space-y-1">
+            <div class="font-bold text-emerald-800 flex items-center gap-1.5 flex-wrap">
+              <span>ตอบกลับจากกลุ่มบริหารงานบุคคล${c.repliedBy ? ` (${esc(c.repliedBy)})` : ''}</span>
+              ${c.repliedAtText ? `<span class="text-[10px] font-normal text-emerald-700">• ${esc(c.repliedAtText)}</span>` : ''}
+            </div>
+            <p class="leading-relaxed whitespace-pre-line">${esc(c.adminReply)}</p>
+          </div>
+        `
+        : (!done
+            ? `<p class="text-[11px] text-amber-700/90 mt-1">อยู่ระหว่างรอแอดมินกลุ่มบริหารงานบุคคลตรวจสอบและตอบกลับ</p>`
+            : '');
+
+      return `
+        <div class="rounded-xl border p-3 ${done ? 'bg-slate-50/70 border-slate-200' : 'bg-amber-50/40 border-amber-200'}">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <p class="text-xs font-bold text-kbs-navy">วันที่ ${esc(c.day)} ${esc(c.monthLabel)}</p>
+            <div class="flex items-center gap-1.5">
+              ${hasReply ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-700">มีข้อความตอบกลับ</span>' : ''}
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${done ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-200 text-amber-900'}">${done ? 'ดำเนินการแล้ว' : 'รอตรวจสอบ'}</span>
+            </div>
+          </div>
+          <p class="text-xs text-slate-700 mt-1 whitespace-pre-line">${esc(c.reason)}</p>
+          <p class="text-[10px] text-slate-400 mt-0.5">ส่งเมื่อ: ${esc(c.createdAtText || '')}</p>
+          ${replyHtml}
+        </div>
+      `;
+    }).join('');
+  }
+
   function renderTeacherDashboard() {
     const t = state.currentTeacher;
     if (!t) return;
@@ -1634,6 +1708,9 @@
     } else {
       $('td-announcement-box').classList.add('hidden');
     }
+
+    // Teacher's Own Correction Requests & Admin Replies
+    renderTeacherRequestsBox();
 
     const openTerms = getOpenTermsList().filter(tm => {
       const hasTermInPayload = (t.terms || []).some(tt => tt.termId === tm.termId);
@@ -3684,6 +3761,45 @@
     }
   }
 
+  async function sendAdminCorrectionUpdate({ id, status, adminReply }) {
+    const repliedBy = (state.currentTeacher && state.currentTeacher.name)
+      ? state.currentTeacher.name
+      : 'แอดมินกลุ่มบริหารงานบุคคล';
+    const payload = {
+      adminCidHash: state.adminCidHash,
+      id,
+      status
+    };
+    if (adminReply !== undefined) {
+      payload.adminReply = adminReply;
+      payload.repliedBy = repliedBy;
+    }
+
+    let serverRes = {};
+    if (hasGasEndpoint() && state.adminCidHash) {
+      serverRes = await callGasApi('updateCorrectionStatus', payload);
+    } else if (adminReply !== undefined) {
+      const clean = String(adminReply || '').trim();
+      serverRes = {
+        adminReply: clean,
+        repliedBy: clean ? repliedBy : '',
+        repliedAtText: clean ? new Date().toLocaleString('th-TH') : ''
+      };
+    }
+
+    const applyUpdate = item => {
+      if (!item || item.id !== id) return;
+      item.status = serverRes.status || status;
+      if (adminReply !== undefined) {
+        item.adminReply = serverRes.adminReply !== undefined ? serverRes.adminReply : String(adminReply || '').trim();
+        item.repliedBy = serverRes.repliedBy !== undefined ? serverRes.repliedBy : (item.adminReply ? repliedBy : '');
+        item.repliedAtText = serverRes.repliedAtText !== undefined ? serverRes.repliedAtText : '';
+      }
+    };
+    (state.corrections || []).forEach(applyUpdate);
+    (state.teacherCorrections || []).forEach(applyUpdate);
+  }
+
   function renderAdminRequestsTab() {
     const listEl = $('ad-requests-list');
     if (state.corrections.length === 0) {
@@ -3693,19 +3809,37 @@
 
     listEl.innerHTML = state.corrections.map(c => {
       const done = c.status === 'resolved';
+      const hasReply = Boolean(c.adminReply);
+      const replyPreview = hasReply
+        ? `
+          <div class="mt-2 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-950 space-y-0.5">
+            <div class="font-bold text-emerald-800 flex items-center gap-1.5 flex-wrap">
+              <span>คำตอบจากแอดมิน${c.repliedBy ? ` (${esc(c.repliedBy)})` : ''}</span>
+              ${c.repliedAtText ? `<span class="text-[10px] font-normal text-emerald-700">• ${esc(c.repliedAtText)}</span>` : ''}
+            </div>
+            <p class="leading-relaxed whitespace-pre-line">${esc(c.adminReply)}</p>
+          </div>
+        `
+        : '';
+
       return `
-        <div class="rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${done ? 'bg-slate-50 border-slate-200' : 'bg-amber-50/50 border-amber-200'}">
-          <div class="space-y-1">
+        <div class="rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${done ? 'bg-slate-50 border-slate-200' : 'bg-amber-50/50 border-amber-200'}">
+          <div class="space-y-1 flex-1 min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="font-bold text-sm text-slate-900">${esc(c.staffName)}</span>
               <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${done ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-200 text-amber-900'}">${done ? 'ดำเนินการแล้ว' : 'รอตรวจสอบ'}</span>
+              ${hasReply ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-700">ตอบกลับแล้ว</span>' : ''}
             </div>
             <p class="text-xs font-semibold text-kbs-navy">วันที่ ${esc(c.day)} ${esc(c.monthLabel)}</p>
-            <p class="text-xs text-slate-700">${esc(c.reason)}</p>
+            <p class="text-xs text-slate-700 whitespace-pre-line">${esc(c.reason)}</p>
             <p class="text-[10px] text-slate-400">ส่งเมื่อ: ${esc(c.createdAtText || '')}</p>
+            ${replyPreview}
           </div>
-          <div class="flex items-center gap-2 flex-shrink-0">
-            <button type="button" data-toggle-req="${esc(c.id)}" data-cur="${done ? 'resolved' : 'pending'}" class="btn-toggle-req px-3 py-1.5 rounded-xl text-xs font-bold ${done ? 'border border-slate-300 text-slate-600' : 'bg-emerald-600 text-white hover:bg-emerald-700'}">
+          <div class="flex items-center gap-2 flex-wrap flex-shrink-0 sm:pt-0.5">
+            <button type="button" data-reply-req="${esc(c.id)}" class="btn-reply-req px-3 py-1.5 rounded-xl text-xs font-bold bg-kbs-navy text-white hover:bg-blue-900 transition">
+              ${hasReply ? 'แก้ไขคำตอบ' : 'ตอบกลับ'}
+            </button>
+            <button type="button" data-toggle-req="${esc(c.id)}" data-cur="${done ? 'resolved' : 'pending'}" class="btn-toggle-req px-3 py-1.5 rounded-xl text-xs font-bold transition ${done ? 'border border-slate-300 text-slate-600 bg-white hover:bg-slate-100' : 'bg-emerald-600 text-white hover:bg-emerald-700'}">
               ${done ? 'เปิดเรื่องใหม่' : 'ทำเครื่องหมายว่าแก้ไขแล้ว'}
             </button>
           </div>
@@ -3713,23 +3847,74 @@
       `;
     }).join('');
 
+    listEl.querySelectorAll('.btn-reply-req').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-reply-req');
+        const target = state.corrections.find(x => x.id === id);
+        if (!target) return;
+
+        const readValidatedReply = () => {
+          const val = (document.getElementById('swal-admin-reply-input')?.value || '').trim();
+          if (!val) {
+            Swal.showValidationMessage('กรุณากรอกข้อความตอบกลับก่อนบันทึก');
+            return false;
+          }
+          return val;
+        };
+
+        const { value: replyText, isConfirmed, isDenied } = await Swal.fire({
+          title: `ตอบกลับคำร้อง • ${esc(target.staffName)}`,
+          html: `
+            <div class="text-left space-y-2.5 text-xs">
+              <div class="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1">
+                <p class="font-bold text-kbs-navy">วันที่ ${esc(target.day)} ${esc(target.monthLabel)}</p>
+                <p class="text-slate-700 whitespace-pre-line">${esc(target.reason)}</p>
+              </div>
+              <label for="swal-admin-reply-input" class="block font-bold text-slate-700">ข้อความตอบกลับถึงผู้ส่งคำร้อง</label>
+              <textarea id="swal-admin-reply-input" rows="4" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600" placeholder="เช่น ตรวจสอบและปรับปรุงข้อมูลใน Google Sheet เป็น ไปราชการ (ร) เรียบร้อยแล้วครับ / กรุณาส่งใบลาเพิ่มเติมที่ห้องบุคคล">${esc(target.adminReply || '')}</textarea>
+            </div>
+          `,
+          showCancelButton: true,
+          showDenyButton: true,
+          confirmButtonText: 'ส่งคำตอบ & ปิดเรื่อง',
+          denyButtonText: 'ส่งคำตอบ (คงสถานะ)',
+          cancelButtonText: 'ยกเลิก',
+          confirmButtonColor: '#059669',
+          denyButtonColor: sanitizeHexColor(getSiteConfig().primaryColor, '#1e3a8a'),
+          preConfirm: readValidatedReply,
+          preDeny: readValidatedReply
+        });
+
+        if (!isConfirmed && !isDenied) return;
+        const finalText = String(replyText || '').trim();
+        if (!finalText) return;
+        const nextStatus = isConfirmed ? 'resolved' : (target.status || 'pending');
+
+        setButtonLoading(btn, true, 'กำลังส่ง...');
+        try {
+          await sendAdminCorrectionUpdate({ id, status: nextStatus, adminReply: finalText });
+          renderRequestsBadge();
+          renderAdminRequestsTab();
+          renderTeacherRequestsBox();
+          toast(isConfirmed ? 'ส่งคำตอบและปิดเรื่องเรียบร้อยแล้ว' : 'ส่งข้อความตอบกลับเรียบร้อยแล้ว');
+        } catch (err) {
+          toast('ส่งคำตอบไม่สำเร็จ: ' + err.message, 'error');
+        } finally {
+          setButtonLoading(btn, false);
+        }
+      });
+    });
+
     listEl.querySelectorAll('.btn-toggle-req').forEach(btn => {
       btn.addEventListener('click', async () => {
         const id = btn.getAttribute('data-toggle-req');
         const nextStatus = btn.getAttribute('data-cur') === 'resolved' ? 'pending' : 'resolved';
         setButtonLoading(btn, true, 'กำลังบันทึก...');
         try {
-          if (hasGasEndpoint() && state.adminCidHash) {
-            await callGasApi('updateCorrectionStatus', {
-              adminCidHash: state.adminCidHash,
-              id,
-              status: nextStatus
-            });
-          }
-          const target = state.corrections.find(x => x.id === id);
-          if (target) target.status = nextStatus;
+          await sendAdminCorrectionUpdate({ id, status: nextStatus });
           renderRequestsBadge();
           renderAdminRequestsTab();
+          renderTeacherRequestsBox();
           toast('อัปเดตสถานะคำร้องแล้ว');
         } catch (err) {
           toast('อัปเดตสถานะไม่สำเร็จ: ' + err.message, 'error');
@@ -3963,11 +4148,17 @@
         if (hasGasEndpoint()) {
           const res = await callGasApi('submitCorrection', docData);
           docData.id = res.id || ('req_' + Date.now());
+          docData.monthLabel = res.monthLabel || docData.monthLabel;
           docData.createdAtText = res.createdAtText || docData.createdAtText;
         } else {
           docData.id = 'local_' + Date.now();
         }
+        docData.adminReply = '';
+        docData.repliedBy = '';
+        docData.repliedAtText = '';
         state.corrections.unshift(docData);
+        state.teacherCorrections.unshift(docData);
+        renderTeacherRequestsBox();
         $('modal-correction-request').classList.add('hidden');
         toast('ส่งคำร้องบันทึกลง Google Sheets เรียบร้อยแล้ว');
       } catch (err) {

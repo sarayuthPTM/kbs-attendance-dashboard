@@ -32,6 +32,7 @@ var CONFIG = {
   CACHE_PREFIX: 'kbs_att_tab_v4_',
   CACHE_BUNDLE_KEY: 'kbs_bundle_meta_v4',
   CACHE_CATALOG_KEY: 'kbs_public_catalog_v4',
+  CACHE_CORRECTIONS_KEY: 'kbs_corrections_list_v1',
   CACHE_EPROFILE_KEY: 'kbs_eprofile_live_map_v1',
   CACHE_TTL_SECONDS: 60,
   CACHE_EPROFILE_TTL: 300,
@@ -228,6 +229,13 @@ function invalidateFastBundleCaches() {
   try {
     cache.remove(CONFIG.CACHE_BUNDLE_KEY);
     cacheRemoveChunked(cache, CONFIG.CACHE_CATALOG_KEY);
+    cacheRemoveChunked(cache, CONFIG.CACHE_CORRECTIONS_KEY);
+  } catch (e) {}
+}
+
+function invalidateCorrectionsCache() {
+  try {
+    cacheRemoveChunked(CacheService.getScriptCache(), CONFIG.CACHE_CORRECTIONS_KEY);
   } catch (e) {}
 }
 
@@ -756,10 +764,30 @@ function readCustomPinsFromSheet(ss) {
   return { byKey: byKey, byCore: byCore, byCidHash: byCidHash };
 }
 
+var CORRECTION_HEADERS = [
+  'RequestId', 'StaffKey', 'StaffName', 'MonthId', 'MonthLabel', 'Day',
+  'Reason', 'Status', 'CreatedAtTs', 'CreatedAtText',
+  'AdminReply', 'RepliedBy', 'RepliedAtText'
+];
+
+function ensureCorrectionHeaders(sheet) {
+  if (!sheet) return;
+  var curCols = sheet.getLastColumn();
+  if (curCols < CORRECTION_HEADERS.length) {
+    var missingHeaders = CORRECTION_HEADERS.slice(10);
+    var rng = sheet.getRange(1, 11, 1, missingHeaders.length);
+    rng.setValues([missingHeaders]);
+    rng.setBackground('#1e3a8a');
+    rng.setFontColor('#ffffff');
+    rng.setFontWeight('bold');
+  }
+}
+
 function readCorrectionsFromSheet(ss) {
   var sheet = ss.getSheetByName(CONFIG.TAB_CORRECTIONS);
   if (!sheet || sheet.getLastRow() <= 1) return [];
-  var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 10).getDisplayValues();
+  var colCount = Math.min(CORRECTION_HEADERS.length, Math.max(10, sheet.getLastColumn()));
+  var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, colCount).getDisplayValues();
   var list = [];
   for (var i = 0; i < rows.length; i++) {
     if (!rows[i][0]) continue;
@@ -773,20 +801,49 @@ function readCorrectionsFromSheet(ss) {
       reason: rows[i][6],
       status: rows[i][7] || 'pending',
       createdAtTs: Number(rows[i][8]) || 0,
-      createdAtText: rows[i][9] || ''
+      createdAtText: rows[i][9] || '',
+      adminReply: String(rows[i][10] || '').trim(),
+      repliedBy: String(rows[i][11] || '').trim(),
+      repliedAtText: String(rows[i][12] || '').trim()
     });
   }
   list.sort(function(a, b) { return b.createdAtTs - a.createdAtTs; });
   return list;
 }
 
-function verifyAdminAuth(ss, payload) {
+function readCorrectionsCached(ss, forceRefresh) {
+  var cache = CacheService.getScriptCache();
+  if (!forceRefresh) {
+    try {
+      var cachedStr = cacheGetChunked(cache, CONFIG.CACHE_CORRECTIONS_KEY);
+      if (cachedStr) {
+        var parsed = JSON.parse(cachedStr);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {}
+  }
+  var ssObj = ss || SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  var list = readCorrectionsFromSheet(ssObj);
+  try {
+    cachePutChunked(cache, CONFIG.CACHE_CORRECTIONS_KEY, JSON.stringify(list), CONFIG.CACHE_TTL_SECONDS);
+  } catch (e) {}
+  return list;
+}
+
+function verifyAdminAuthInfo(ss, payload) {
   var adminCidHash = String((payload && payload.adminCidHash) || '').trim();
-  if (!adminCidHash) return false;
+  if (!adminCidHash) return { ok: false, coreName: '' };
   var resolved = resolveCoreByCid(ss, '', adminCidHash, false);
-  if (!resolved.ok || !resolved.coreName) return false;
+  if (!resolved.ok || !resolved.coreName) return { ok: false, coreName: '' };
   var settings = readSettingsFromSheet(ss, null);
-  return isCoreAdmin(resolved.coreName, settings);
+  return {
+    ok: isCoreAdmin(resolved.coreName, settings),
+    coreName: resolved.coreName
+  };
+}
+
+function verifyAdminAuth(ss, payload) {
+  return verifyAdminAuthInfo(ss, payload).ok;
 }
 
 function doGet(e) {
@@ -1066,6 +1123,12 @@ function handleGetTeacherAttendance(payload, forceRefresh) {
   var syncedAt = bundle.syncedAt || Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd HH:mm:ss');
   var fallbackLatest = teacherTerms.length ? teacherTerms[teacherTerms.length - 1] : null;
 
+  var allCorrections = readCorrectionsCached(bundle.ss, forceRefresh);
+  var myCorrections = allCorrections.filter(function(c) {
+    return (latestFoundProfile.key && c.staffKey === latestFoundProfile.key) ||
+      (coreName && stripNamePrefix(c.staffName) === coreName);
+  });
+
   var adminStatus = isCoreAdmin(coreName, settings);
   var primaryStatus = (CONFIG.PRIMARY_ADMIN_CORES || []).indexOf(coreName) !== -1;
 
@@ -1104,7 +1167,8 @@ function handleGetTeacherAttendance(payload, forceRefresh) {
       position: latestFoundProfile.position,
       group: latestFoundProfile.group,
       months: {}
-    }
+    },
+    myCorrections: myCorrections
   };
 }
 
@@ -1113,9 +1177,8 @@ function handleSubmitCorrection(payload) {
   var resolved = resolveCoreByCid(ss, payload.cid, payload.cidHash, false);
   if (!resolved.ok) return { success: false, error: resolved.error };
 
-  var sheet = getOrCreateHelperSheet(ss, CONFIG.TAB_CORRECTIONS, [
-    'RequestId', 'StaffKey', 'StaffName', 'MonthId', 'MonthLabel', 'Day', 'Reason', 'Status', 'CreatedAtTs', 'CreatedAtText'
-  ]);
+  var sheet = getOrCreateHelperSheet(ss, CONFIG.TAB_CORRECTIONS, CORRECTION_HEADERS);
+  ensureCorrectionHeaders(sheet);
   var reqId = 'req_' + Date.now();
   var nowTs = Date.now();
   var nowText = Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'dd/MM/yyyy HH:mm');
@@ -1130,9 +1193,13 @@ function handleSubmitCorrection(payload) {
     String(payload.reason || ''),
     'pending',
     nowTs,
-    nowText
+    nowText,
+    '',
+    '',
+    ''
   ]);
-  return { success: true, id: reqId, createdAtText: nowText };
+  invalidateCorrectionsCache();
+  return { success: true, id: reqId, monthLabel: monthLabelFull, createdAtText: nowText };
 }
 
 function handleGetAdminAllData(payload, forceRefresh) {
@@ -1149,7 +1216,7 @@ function handleGetAdminAllData(payload, forceRefresh) {
   var settings = readSettingsFromSheet(ss, tabsDatasets);
   var customPins = readCustomPinsFromSheet(ss);
   var liveEprof = loadLiveEprofileMap(forceRefresh);
-  var corrections = readCorrectionsFromSheet(ss);
+  var corrections = readCorrectionsCached(ss, true);
 
   var requestedTermId = String(payload.termId || '').trim();
   var activeDataset = null;
@@ -1322,19 +1389,46 @@ function handleSaveStaffPins(payload) {
 
 function handleUpdateCorrectionStatus(payload) {
   var ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
-  if (!verifyAdminAuth(ss, payload)) {
+  var authInfo = verifyAdminAuthInfo(ss, payload);
+  if (!authInfo.ok) {
     return { success: false, error: 'คุณไม่มีสิทธิ์ผู้ดูแลระบบ (Admin)' };
   }
   var sheet = ss.getSheetByName(CONFIG.TAB_CORRECTIONS);
   if (!sheet || sheet.getLastRow() <= 1) return { success: false, error: 'ไม่พบคำร้อง' };
 
+  ensureCorrectionHeaders(sheet);
   var reqId = String(payload.id || '').trim();
   var status = String(payload.status || 'resolved').trim();
+  var hasReplyField = payload.adminReply !== undefined && payload.adminReply !== null;
   var ids = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getDisplayValues();
   for (var i = 0; i < ids.length; i++) {
     if (String(ids[i][0]).trim() === reqId) {
-      sheet.getRange(i + 2, 8).setValue(status);
-      return { success: true };
+      var rowNum = i + 2;
+      sheet.getRange(rowNum, 8).setValue(status);
+      var outReply = '';
+      var outRepliedBy = '';
+      var outRepliedAt = '';
+      if (hasReplyField) {
+        outReply = String(payload.adminReply || '').trim();
+        if (outReply) {
+          outRepliedBy = String(payload.repliedBy || '').trim() || authInfo.coreName || 'แอดมิน';
+          outRepliedAt = Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'dd/MM/yyyy HH:mm');
+        }
+        sheet.getRange(rowNum, 11, 1, 3).setValues([[outReply, outRepliedBy, outRepliedAt]]);
+      } else {
+        var existing = sheet.getRange(rowNum, 11, 1, 3).getDisplayValues()[0] || [];
+        outReply = String(existing[0] || '').trim();
+        outRepliedBy = String(existing[1] || '').trim();
+        outRepliedAt = String(existing[2] || '').trim();
+      }
+      invalidateCorrectionsCache();
+      return {
+        success: true,
+        status: status,
+        adminReply: outReply,
+        repliedBy: outRepliedBy,
+        repliedAtText: outRepliedAt
+      };
     }
   }
   return { success: false, error: 'ไม่พบรหัสคำร้องนี้' };
