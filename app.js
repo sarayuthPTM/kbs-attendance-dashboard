@@ -365,6 +365,7 @@
     teacherCalendarMonthId: null,
     lastTeacherSyncMs: 0,
     lastTeacherDataSignature: '',
+    shownRedAlertPopupKey: '',
     adminCidHash: null,
     charts: {
       tdMonthly: null,
@@ -1241,9 +1242,11 @@
               months: res.months || state.months,
               record: res.record
             }] : []);
-        setAuthenticatedTeacher(person, termsPayload, { cidHash: res.cidHash || cidHash }, isRemembered, silent);
-        if (!silent) toast(`ยินดีต้อนรับ ${person.name}${person.isAdmin ? ' (สิทธิ์ผู้ดูแลระบบ)' : ''}`);
-        else if (hasSignatureChanged && !forceRefresh) toast('อัปเดตข้อมูลล่าสุดจาก Google Sheets แล้ว');
+        const alerted = setAuthenticatedTeacher(person, termsPayload, { cidHash: res.cidHash || cidHash }, isRemembered, silent);
+        if (!alerted) {
+          if (!silent) toast(`ยินดีต้อนรับ ${person.name}${person.isAdmin ? ' (สิทธิ์ผู้ดูแลระบบ)' : ''}`);
+          else if (hasSignatureChanged && !forceRefresh) toast('อัปเดตข้อมูลล่าสุดจาก Google Sheets แล้ว');
+        }
         return { changed: hasSignatureChanged };
       }
     }
@@ -1284,8 +1287,177 @@
       months: state.terms[0] ? state.terms[0].months : state.months,
       record: rec
     }];
-    setAuthenticatedTeacher(offlinePerson, fallbackTerm, { cidHash }, isRemembered);
-    if (!silent) toast(`ยินดีต้อนรับ ${offlinePerson.name}${offlinePerson.isAdmin ? ' (สิทธิ์ผู้ดูแลระบบ)' : ''}`);
+    const alerted = setAuthenticatedTeacher(offlinePerson, fallbackTerm, { cidHash }, isRemembered);
+    if (!alerted && !silent) toast(`ยินดีต้อนรับ ${offlinePerson.name}${offlinePerson.isAdmin ? ' (สิทธิ์ผู้ดูแลระบบ)' : ''}`);
+  }
+
+  function collectTeacherRedAlertItems(teacher) {
+    const out = { absent: [], pendingSick: [], pendingPersonal: [], totalDays: 0, firstItem: null, signature: '' };
+    if (!teacher || !Array.isArray(teacher.terms)) return out;
+
+    const openTerms = getOpenTermsList();
+    openTerms.forEach(tm => {
+      const tTerm = teacher.terms.find(tt => tt.termId === tm.termId);
+      if (!tTerm) return;
+      const rec = tTerm.record || tTerm;
+      const openMonths = getVisibleMonthsList(tm.termId);
+      openMonths.forEach(mMeta => {
+        const mData = (rec.months && rec.months[mMeta.id]) || {};
+        const days = Array.isArray(mData.days) ? mData.days : [];
+        const merges = Array.isArray(mData.merges) ? mData.merges : [];
+        for (let d = 1; d <= (mMeta.daysInMonth || days.length); d++) {
+          const v = String(days[d - 1] || '').trim();
+          if (!v) continue;
+          const mg = merges.find(x => x.startDay === d && x.code === v && x.endDay > d);
+          const dateLabel = mg ? `${d}-${mg.endDay} ${mMeta.shortLabel}` : `${d} ${mMeta.shortLabel}`;
+          if (v === '-') {
+            const item = { code: v, termId: tm.termId, monthId: mMeta.id, day: d, daysCount: 1, dateLabel };
+            out.absent.push(item);
+            out.totalDays += 1;
+            if (!out.firstItem) out.firstItem = item;
+          } else if (v === 'คป' || v.startsWith('คป/')) {
+            const daysCount = v.startsWith('คป/') ? (parseFloat(v.slice(3)) || 1) : 1;
+            const item = { code: v, termId: tm.termId, monthId: mMeta.id, day: d, daysCount, dateLabel };
+            out.pendingSick.push(item);
+            out.totalDays += daysCount;
+            if (!out.firstItem) out.firstItem = item;
+          } else if (v === 'คก' || v.startsWith('คก/')) {
+            const daysCount = v.startsWith('คก/') ? (parseFloat(v.slice(3)) || 1) : 1;
+            const item = { code: v, termId: tm.termId, monthId: mMeta.id, day: d, daysCount, dateLabel };
+            out.pendingPersonal.push(item);
+            out.totalDays += daysCount;
+            if (!out.firstItem) out.firstItem = item;
+          }
+        }
+      });
+    });
+
+    out.signature = [
+      out.absent.map(x => `${x.monthId}:${x.day}`).join(','),
+      out.pendingSick.map(x => `${x.monthId}:${x.day}:${x.code}`).join(','),
+      out.pendingPersonal.map(x => `${x.monthId}:${x.day}:${x.code}`).join(',')
+    ].join('|');
+    return out;
+  }
+
+  function openTeacherCorrectionModal(prefillMonthId = '', prefillDay = '', prefillReason = '') {
+    const activeTerm = state.terms.find(tm => tm.termId === state.teacherSelectedTermId) || getOpenTermsList()[0];
+    const openMonths = activeTerm ? getVisibleMonthsList(activeTerm.termId) : [];
+    if (!openMonths.length) {
+      toast('ยังไม่มีเดือนที่เปิดให้แจ้งตรวจสอบ', 'warning');
+      return;
+    }
+    $('corr-month-select').innerHTML = openMonths.map(m => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
+    if (prefillMonthId && openMonths.some(m => m.id === prefillMonthId)) {
+      $('corr-month-select').value = prefillMonthId;
+    } else if (state.teacherCalendarMonthId && openMonths.some(m => m.id === state.teacherCalendarMonthId)) {
+      $('corr-month-select').value = state.teacherCalendarMonthId;
+    }
+    $('corr-day-input').value = prefillDay ? String(prefillDay) : '';
+    $('corr-reason-input').value = prefillReason || '';
+    $('modal-correction-request').classList.remove('hidden');
+  }
+
+  function maybeShowTeacherRedAlertPopup(teacher) {
+    if (!window.Swal || !teacher || state.mode !== 'teacher') return false;
+    const summary = collectTeacherRedAlertItems(teacher);
+    const hasAlerts = summary.absent.length > 0 || summary.pendingSick.length > 0 || summary.pendingPersonal.length > 0;
+    if (!hasAlerts) return false;
+
+    const popupKey = `${teacher.coreName || ''}::${summary.signature}`;
+    if (state.shownRedAlertPopupKey === popupKey) return false;
+    state.shownRedAlertPopupKey = popupKey;
+
+    const formatDates = items => {
+      const shown = items.slice(0, 6).map(x => esc(x.dateLabel)).join(', ');
+      return items.length > 6 ? `${shown} และอีก ${items.length - 6} วัน` : shown;
+    };
+    const sumDays = items => formatNumber(items.reduce((acc, x) => acc + (x.daysCount || 1), 0));
+
+    const cards = [];
+    if (summary.absent.length > 0) {
+      cards.push(`
+        <div class="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-left">
+          <div class="flex items-center justify-between gap-2">
+            <span class="inline-flex items-center gap-1.5 font-bold text-red-700 text-sm">
+              <span class="px-2 py-0.5 rounded-full bg-red-600 text-white text-xs">-</span>
+              <span>ขาดราชการ</span>
+            </span>
+            <span class="font-bold text-red-700 text-xs">${sumDays(summary.absent)} วัน</span>
+          </div>
+          <p class="text-xs text-red-800 mt-1">วันที่: ${formatDates(summary.absent)}</p>
+        </div>
+      `);
+    }
+    if (summary.pendingSick.length > 0) {
+      cards.push(`
+        <div class="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-left">
+          <div class="flex items-center justify-between gap-2">
+            <span class="inline-flex items-center gap-1.5 font-bold text-red-700 text-sm">
+              <span class="px-2 py-0.5 rounded-full bg-red-600 text-white text-xs">คป</span>
+              <span>ค้างส่งใบลาป่วย</span>
+            </span>
+            <span class="font-bold text-red-700 text-xs">${sumDays(summary.pendingSick)} วัน</span>
+          </div>
+          <p class="text-xs text-red-800 mt-1">วันที่: ${formatDates(summary.pendingSick)}</p>
+        </div>
+      `);
+    }
+    if (summary.pendingPersonal.length > 0) {
+      cards.push(`
+        <div class="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-left">
+          <div class="flex items-center justify-between gap-2">
+            <span class="inline-flex items-center gap-1.5 font-bold text-red-700 text-sm">
+              <span class="px-2 py-0.5 rounded-full bg-red-600 text-white text-xs">คก</span>
+              <span>ค้างส่งใบลากิจ</span>
+            </span>
+            <span class="font-bold text-red-700 text-xs">${sumDays(summary.pendingPersonal)} วัน</span>
+          </div>
+          <p class="text-xs text-red-800 mt-1">วันที่: ${formatDates(summary.pendingPersonal)}</p>
+        </div>
+      `);
+    }
+
+    const canRequestCorr = getSiteConfig().allowTeacherCorrection !== false;
+    const first = summary.firstItem;
+    const firstCodeLabel = first
+      ? (first.code === '-' ? 'ขาดราชการ (-)' : (first.code.startsWith('คป') ? 'ค้างส่งใบลาป่วย (คป)' : 'ค้างส่งใบลากิจ (คก)'))
+      : '';
+
+    Swal.fire({
+      icon: 'warning',
+      iconColor: '#dc2626',
+      title: 'แจ้งเตือนรายการที่ต้องดำเนินการ',
+      html: `
+        <div class="space-y-3 text-left">
+          <p class="text-xs sm:text-sm text-slate-600 text-center">
+            เรียน <strong class="text-slate-900">${esc(teacher.name)}</strong> พบรายการที่ยังไม่ได้ส่งเอกสารหรือต้องชี้แจงเหตุผล
+          </p>
+          <div class="space-y-2">${cards.join('')}</div>
+          <div class="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 text-xs text-amber-950 font-medium leading-relaxed">
+            กรุณาส่งใบลา หรือติดต่อ <strong>กลุ่มบริหารงานบุคคล</strong> เพื่อแจ้งเหตุผลและตรวจสอบข้อมูลโดยเร็วครับ
+          </div>
+        </div>
+      `,
+      confirmButtonText: 'รับทราบ',
+      confirmButtonColor: sanitizeHexColor(getSiteConfig().primaryColor, '#1e3a8a'),
+      showDenyButton: canRequestCorr,
+      denyButtonText: 'แจ้งเหตุผล / ขอตรวจสอบข้อมูล',
+      denyButtonColor: '#dc2626',
+      allowOutsideClick: true
+    }).then(result => {
+      if (result.isDenied && canRequestCorr) {
+        if (first && first.termId) {
+          state.teacherSelectedTermId = first.termId;
+        }
+        openTeacherCorrectionModal(
+          first ? first.monthId : '',
+          first ? first.day : '',
+          first ? `แจ้งเหตุผลกรณีวันที่ ${first.dateLabel} (${firstCodeLabel}): ` : ''
+        );
+      }
+    });
+    return true;
   }
 
   function setAuthenticatedTeacher(person, teacherTerms, authHashes, remember, preserveView = false) {
@@ -1340,6 +1512,7 @@
     }
     updateSyncBadge();
     renderActiveModeView();
+    return maybeShowTeacherRedAlertPopup(state.currentTeacher);
   }
 
   let autoSyncInFlight = false;
@@ -1374,6 +1547,7 @@
     state.adminRecords = null;
     state.lastTeacherSyncMs = 0;
     state.lastTeacherDataSignature = '';
+    state.shownRedAlertPopupKey = '';
     state.adminRecordsByTerm = fallbackData && fallbackData.records ? { '0': fallbackData.records } : {};
     state.mode = 'teacher';
     sessionStorage.removeItem(SS_TEACHER_AUTH_KEY);
@@ -3738,19 +3912,7 @@
     });
     $('td-btn-logout').addEventListener('click', logoutTeacher);
     $('td-btn-print').addEventListener('click', () => window.print());
-    $('td-btn-request-correction').addEventListener('click', () => {
-      const activeTerm = state.terms.find(tm => tm.termId === state.teacherSelectedTermId) || getOpenTermsList()[0];
-      const openMonths = activeTerm ? getVisibleMonthsList(activeTerm.termId) : [];
-      if (!openMonths.length) {
-        toast('ยังไม่มีเดือนที่เปิดให้แจ้งตรวจสอบ', 'warning');
-        return;
-      }
-      $('corr-month-select').innerHTML = openMonths.map(m => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
-      if (state.teacherCalendarMonthId) $('corr-month-select').value = state.teacherCalendarMonthId;
-      $('corr-day-input').value = '';
-      $('corr-reason-input').value = '';
-      $('modal-correction-request').classList.remove('hidden');
-    });
+    $('td-btn-request-correction').addEventListener('click', () => openTeacherCorrectionModal());
 
     $('btn-close-correction-modal').addEventListener('click', () => $('modal-correction-request').classList.add('hidden'));
     $('btn-cancel-correction').addEventListener('click', () => $('modal-correction-request').classList.add('hidden'));
